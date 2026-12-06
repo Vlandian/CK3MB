@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -18,10 +19,35 @@ namespace CK3Browser {
             image.Freeze();
             return image;
         }
-        public byte[] Png(bool opaque = false) {
-            var encoder = new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(Bitmap(opaque)));
+        public byte[] Encode(string format, bool opaque = false) {
+            format = ImageFormats.Normalize(format);
+            if (format == "tga") return Tga(opaque);
+            BitmapEncoder encoder;
+            switch (format) {
+                case "png": encoder = new PngBitmapEncoder(); break;
+                case "jpg": encoder = new JpegBitmapEncoder { QualityLevel = 95 }; break;
+                case "tiff": encoder = new TiffBitmapEncoder { Compression = TiffCompressOption.Lzw }; break;
+                case "bmp": encoder = new BmpBitmapEncoder(); break;
+                default: throw new NotSupportedException("Формат изображения: " + format);
+            }
+            BitmapSource bitmap = Bitmap(opaque || format == "jpg" || format == "bmp");
+            if (format == "jpg" || format == "bmp") bitmap = new FormatConvertedBitmap(bitmap, PixelFormats.Bgr24, null, 0);
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
             using (var stream = new MemoryStream()) { encoder.Save(stream); return stream.ToArray(); }
+        }
+        byte[] Tga(bool opaque) {
+            if (Width > UInt16.MaxValue || Height > UInt16.MaxValue) throw new NotSupportedException("Размер изображения превышает предел TGA.");
+            var result = new byte[18 + RGBA.Length];
+            result[2] = 2; // Uncompressed true color.
+            result[12] = (byte)Width; result[13] = (byte)(Width >> 8);
+            result[14] = (byte)Height; result[15] = (byte)(Height >> 8);
+            result[16] = 32;
+            result[17] = 0x28; // Top-left origin and eight alpha bits.
+            for (int i = 0; i < RGBA.Length; i += 4) {
+                result[18 + i] = RGBA[i + 2]; result[19 + i] = RGBA[i + 1];
+                result[20 + i] = RGBA[i]; result[21 + i] = opaque ? (byte)255 : RGBA[i + 3];
+            }
+            return result;
         }
         public ImageData NormalMap() {
             var data = (byte[])RGBA.Clone();
@@ -43,26 +69,18 @@ namespace CK3Browser {
             return new ImageData { Width = Width, Height = Height, RGBA = data };
         }
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        static extern IntPtr LoadLibrary(string file);
+        static extern IntPtr LoadLibraryEx(string file, IntPtr reserved, uint flags);
         [DllImport("kernel32.dll", CharSet = CharSet.Ansi)]
         static extern IntPtr GetProcAddress(IntPtr module, string name);
-        [DllImport("kernel32.dll")]
-        static extern bool FreeLibrary(IntPtr module);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         delegate void Decode(int format, IntPtr source, [Out] byte[] destination, int width, int height);
         static readonly Lazy<Decode> Decoder = new Lazy<Decode>(() => {
-            string dir = Path.Combine(Path.GetTempPath(), "CK3ModelBrowser-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(dir);
-            string path = Path.Combine(dir, "PdxDds.dll");
-            using (var source = typeof(ImageData).Assembly.GetManifestResourceStream("PdxDds.dll"))
-            using (var file = File.Create(path)) source.CopyTo(file);
-            var module = LoadLibrary(path);
-            if (module == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
-            AppDomain.CurrentDomain.ProcessExit += (sender, args) => {
-                FreeLibrary(module);
-                try { File.Delete(path); Directory.Delete(dir); } catch (IOException) { }
-            };
-            return (Decode)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "decode_bc"), typeof(Decode));
+            const uint SearchSystem32 = 0x800;
+            using (ReleaseFiles.OpenVerified("PdxDds.dll", ReleaseHashes.Decoder)) {
+                var module = LoadLibraryEx(ReleaseFiles.PathFor("PdxDds.dll"), IntPtr.Zero, SearchSystem32);
+                if (module == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+                return (Decode)Marshal.GetDelegateForFunctionPointer(GetProcAddress(module, "decode_bc"), typeof(Decode));
+            }
         });
 
         public static ImageData Read(string path) {
@@ -138,5 +156,17 @@ namespace CK3Browser {
             }
             return new ImageData { Width = width, Height = height, Compression = format, RGBA = pixels };
         }
+    }
+
+    internal static class ImageFormats {
+        public static readonly string[] Extensions = { "png", "tiff", "jpg", "bmp", "tga" };
+        public const string SaveFilter = "PNG (*.png)|*.png|TIFF (*.tiff)|*.tiff|JPEG (*.jpg)|*.jpg|BMP (*.bmp)|*.bmp|TGA (*.tga)|*.tga";
+        public static string Normalize(string extension) {
+            string format = extension.TrimStart('.').ToLowerInvariant();
+            if (format == "jpeg") return "jpg";
+            if (format == "tif") return "tiff";
+            return format;
+        }
+        public static bool Supports(string format) { return Extensions.Contains(Normalize(format)); }
     }
 }

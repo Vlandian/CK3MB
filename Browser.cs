@@ -59,8 +59,8 @@ namespace CK3Browser {
         T Control<T>(string name) where T : class { return (T)window.FindName(name); }
 
         public Browser() {
-            using (var xaml = typeof(Browser).Assembly.GetManifestResourceStream("Main.xaml")) window = (Window)XamlReader.Load(xaml);
-            using (var icon = typeof(Browser).Assembly.GetManifestResourceStream("AppIcon.ico"))
+            using (var xaml = ReleaseFiles.OpenVerified("Main.xaml", ReleaseHashes.Interface)) window = (Window)XamlReader.Load(xaml);
+            using (var icon = File.OpenRead(ReleaseFiles.PathFor("AppIcon.ico")))
                 window.Icon = BitmapFrame.Create(icon, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
             categories = Control<TreeView>("Categories"); models = Control<ListBox>("Models"); search = Control<TextBox>("Search");
             lod = Control<ComboBox>("Lod"); format = Control<ComboBox>("Format");
@@ -70,7 +70,9 @@ namespace CK3Browser {
             path = Control<TextBlock>("GamePath"); stats = Control<TextBlock>("ModelStats"); stageText = Control<TextBlock>("StageText");
             materialList = Control<StackPanel>("MaterialList"); materialPanel = Control<Expander>("MaterialPanel");
             stage = Control<Grid>("Stage"); viewport = Control<Viewport3D>("Viewport");
-            format.ItemsSource = new[] {"GLB", "OBJ", "PNG"}; format.SelectedIndex = 0;
+            format.ItemsSource = new[] {"GLB", "FBX", "OBJ", "PLY"}
+                .Concat(ImageFormats.Extensions.Select(ext => ext == "jpg" ? "JPEG" : ext.ToUpperInvariant())).ToArray();
+            format.SelectedIndex = 0;
             viewport.Camera = camera;
             var lights = new Model3DGroup();
             lights.Children.Add(new AmbientLight(Color.FromRgb(136, 136, 136)));
@@ -427,7 +429,7 @@ namespace CK3Browser {
         async Task ExportSelected() {
             Model asset = model;
             if (asset == null || busy) return;
-            string type = format.SelectedItem.ToString().ToLowerInvariant();
+            string type = ImageFormats.Normalize(format.SelectedItem.ToString());
             int level = Level;
             using (var folder = new Forms.FolderBrowserDialog { Description = "Выберите папку для экспорта " + type.ToUpperInvariant() }) {
                 if (folder.ShowDialog() != Forms.DialogResult.OK) return;
@@ -457,14 +459,15 @@ namespace CK3Browser {
             if (busy) return;
             var open = new OpenFileDialog { Filter = "Текстуры DDS|*.dds", Title = "Выберите DDS" };
             if (open.ShowDialog(window) != true) return;
-            var save = new SaveFileDialog { Filter = "Изображение PNG|*.png", AddExtension = true, DefaultExt = ".png",
-                FileName = Path.GetFileNameWithoutExtension(open.FileName), Title = "Сохранить PNG" };
+            var save = new SaveFileDialog { Filter = ImageFormats.SaveFilter, AddExtension = true,
+                FileName = Path.GetFileNameWithoutExtension(open.FileName), Title = "Сохранить текстуру" };
             if (save.ShowDialog(window) != true) return;
             busy = true; Buttons(); status.Text = "Конвертация DDS…";
             try {
-                var png = await Task.Run(() => ImageData.Read(open.FileName).Png());
-                File.WriteAllBytes(save.FileName, png);
-                status.Text = "PNG сохранён · " + save.FileName;
+                string extension = ImageFormats.Normalize(Path.GetExtension(save.FileName));
+                var image = await Task.Run(() => ImageData.Read(open.FileName).Encode(extension));
+                File.WriteAllBytes(save.FileName, image);
+                status.Text = extension.ToUpperInvariant() + " сохранён · " + save.FileName;
             } catch (Exception error) { Report(error, true); }
             finally { busy = false; Buttons(); }
         }
@@ -477,10 +480,10 @@ namespace CK3Browser {
     }
     internal static class Program {
         [STAThread] static int Main(string[] args) {
-            if (args.Length == 0) { new Browser().Run(); return 0; }
             try {
+                if (args.Length == 0) { new Browser().Run(); return 0; }
                 if (args[0] == "--dds" && args.Length == 3) {
-                    File.WriteAllBytes(args[2], ImageData.Read(args[1]).Png()); return 0;
+                    File.WriteAllBytes(args[2], ImageData.Read(args[1]).Encode(Path.GetExtension(args[2]))); return 0;
                 }
                 if (args[0] == "--export" && args.Length == 5) {
                     var catalog = new Catalog(args[1]);
@@ -490,7 +493,12 @@ namespace CK3Browser {
                     return 0;
                 }
                 return 2;
-            } catch (Exception e) { File.WriteAllText(Path.Combine(Path.GetTempPath(), "ck3-browser-error.txt"), e.ToString()); return 1; }
+            } catch (Exception e) {
+                if (args.Length == 0) MessageBox.Show(e.Message + "\n\nРаспакуйте все файлы CK3MB в одну папку.",
+                    "CK3 Model Browser", MessageBoxButton.OK, MessageBoxImage.Error);
+                else File.WriteAllText(Path.Combine(Path.GetTempPath(), "ck3-browser-error.txt"), e.ToString());
+                return 1;
+            }
         }
     }
 }

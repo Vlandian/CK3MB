@@ -18,15 +18,50 @@ namespace CK3Browser {
                 using (var writer = new GlbWriter(files)) writer.Save(parts, Path.Combine(destination, name + ".glb"));
             } else if (type == "obj") {
                 Obj(parts, destination, name, files);
-            } else {
+            } else if (type == "fbx") {
+                new FbxWriter(files).Save(parts, Path.Combine(destination, name + ".fbx"));
+            } else if (type == "ply") {
+                Ply(parts, Path.Combine(destination, name + ".ply"));
+            } else if (ImageFormats.Supports(type)) {
                 foreach (string p in parts.SelectMany(part => part.Material.Textures()).Distinct(StringComparer.OrdinalIgnoreCase))
-                    files.Save(p, "original");
+                    files.Save(p, "original", type);
                 if (files.Count == 0) throw new IOException("Для выбранной модели не найдено текстур.");
-            }
+            } else throw new NotSupportedException("Формат экспорта: " + type);
             return String.Join(Environment.NewLine, files.Warnings.Distinct());
         }
 
         static string Format(float value) { return value.ToString("R", CultureInfo.InvariantCulture); }
+        static void Ply(List<ModelPart> parts, string path) {
+            bool normals = parts.All(part => part.Normals != null);
+            bool uv = parts.All(part => part.UV[0] != null);
+            var header = new StringBuilder("ply\nformat binary_little_endian 1.0\ncomment CK3MB\n");
+            header.Append("element vertex ").Append(parts.Sum(p => p.Positions.Length / 3)).Append('\n');
+            header.Append("property float x\nproperty float y\nproperty float z\n");
+            if (normals) header.Append("property float nx\nproperty float ny\nproperty float nz\n");
+            if (uv) header.Append("property float s\nproperty float t\n");
+            header.Append("element face ").Append(parts.Sum(p => p.Triangles.Length / 3))
+                  .Append("\nproperty list uchar int vertex_indices\nend_header\n");
+            using (var writer = new BinaryWriter(File.Create(path))) {
+                writer.Write(Encoding.ASCII.GetBytes(header.ToString()));
+                foreach (var part in parts) for (int i = 0; i < part.Positions.Length / 3; i++) {
+                    // PLY does not signal an up axis. Write in Blender's Z-up coordinates.
+                    var positions = part.Positions;
+                    writer.Write(positions[i * 3]); writer.Write(-positions[i * 3 + 2]); writer.Write(positions[i * 3 + 1]);
+                    if (normals) {
+                        writer.Write(part.Normals[i * 3]); writer.Write(-part.Normals[i * 3 + 2]); writer.Write(part.Normals[i * 3 + 1]);
+                    }
+                    if (uv) { writer.Write(part.UV[0][i * 2]); writer.Write(1f - part.UV[0][i * 2 + 1]); }
+                }
+                int vertexOffset = 0;
+                foreach (var part in parts) {
+                    for (int i = 0; i < part.Triangles.Length; i += 3) {
+                        writer.Write((byte)3);
+                        for (int corner = 0; corner < 3; corner++) writer.Write(vertexOffset + part.Triangles[i + corner]);
+                    }
+                    vertexOffset += part.Positions.Length / 3;
+                }
+            }
+        }
         static void Obj(List<ModelPart> parts, string directory, string name, TextureOutput textures) {
             using (var obj = new StreamWriter(Path.Combine(directory, name + ".obj"), false, new UTF8Encoding(false)))
             using (var mtl = new StreamWriter(Path.Combine(directory, name + ".mtl"), false, new UTF8Encoding(false))) {
@@ -81,9 +116,10 @@ namespace CK3Browser {
         public readonly List<string> Warnings = new List<string>();
         public int Count { get { return paths.Values.Count(v => v != null); } }
         public TextureOutput(string root) { this.root = root; }
-        public string Save(string source, string role) {
+        public string Save(string source, string role, string format = "png") {
             if (source == null) return null;
-            string key = source + "|" + role;
+            format = ImageFormats.Normalize(format);
+            string key = source + "|" + role + "|" + format;
             string relative;
             if (paths.TryGetValue(key, out relative)) return relative;
             try {
@@ -92,12 +128,12 @@ namespace CK3Browser {
                 if (role == "pbr") image = image.MetallicRoughness();
                 string stem = Path.GetFileNameWithoutExtension(source);
                 string suffix = role == "normal" || role == "pbr" ? "_" + role : "";
-                string file = stem + suffix + ".png";
+                string file = stem + suffix + "." + format;
                 int number = 1;
-                while (!names.Add(file)) file = stem + suffix + "_" + ++number + ".png";
+                while (!names.Add(file)) file = stem + suffix + "_" + ++number + "." + format;
                 Directory.CreateDirectory(Path.Combine(root, "textures"));
                 relative = "textures/" + file;
-                File.WriteAllBytes(Path.Combine(root, relative), image.Png(role == "opaque"));
+                File.WriteAllBytes(Path.Combine(root, relative), image.Encode(format, role == "opaque"));
                 return paths[key] = relative;
             } catch (Exception error) when (error is IOException || error is NotSupportedException || error is FormatException) {
                 Warnings.Add(Path.GetFileName(source) + ": " + error.Message);
@@ -164,66 +200,31 @@ namespace CK3Browser {
             materials.Add(item);
             return materials.Count - 1;
         }
-        static float[] Flatten(Matrix4x4 m) {
-            return new[] { m.M11,m.M12,m.M13,m.M14,m.M21,m.M22,m.M23,m.M24,m.M31,m.M32,m.M33,m.M34,m.M41,m.M42,m.M43,m.M44 };
-        }
         int Skin(ModelPart part, Dictionary<string, int> attrs) {
-            if (part.Skeleton == null || part.BoneIndices == null || part.Weights == null) return -1;
-            var bones = part.Skeleton.Blocks.OrderBy(b => b.Get<int[]>("ix", new[] {-1})[0]).ToList();
+            var rig = SkinData.Read(part);
+            if (rig == null) return -1;
             int vertexCount = part.Positions.Length / 3;
-            if (bones.Count == 0 || bones.Count > 65535 || part.BoneIndices.Length != part.Weights.Length ||
-                part.Weights.Length % vertexCount != 0) return -1;
-            int stride = part.Weights.Length / vertexCount;
-            if (stride < 1 || stride > 4) return -1;
-            var joints = new ushort[vertexCount * 4];
-            var weights = new float[joints.Length];
-            for (int v = 0; v < vertexCount; v++) {
-                float total = 0;
-                for (int k = 0; k < stride; k++) {
-                    int j = part.BoneIndices[v * stride + k];
-                    float w = part.Weights[v * stride + k];
-                    if (j < 0 || j >= bones.Count || !(w > 0) || Single.IsInfinity(w)) continue;
-                    joints[v * 4 + k] = (ushort)j; weights[v * 4 + k] = w; total += w;
-                }
-                if (total > 0) for (int k = 0; k < 4; k++) weights[v * 4 + k] /= total;
-                else weights[v * 4] = 1;
-            }
-            var inverse = new Matrix4x4[bones.Count];
-            var bind = new Matrix4x4[bones.Count];
-            var parents = new int[bones.Count];
-            var key = new StringBuilder();
-            for (int i = 0; i < bones.Count; i++) {
-                var bone = bones[i];
-                var t = bone.Get<float[]>("tx");
-                if (t?.Length != 12 || bone.Get<int[]>("ix", new[] {-1})[0] != i) return -1;
-                inverse[i] = new Matrix4x4(t[0],t[1],-t[2],0,t[3],t[4],-t[5],0,-t[6],-t[7],t[8],0,t[9],t[10],-t[11],1);
-                if (!Matrix4x4.Invert(inverse[i], out bind[i])) return -1;
-                parents[i] = bone.Get<int[]>("pa", new[] {-1})[0];
-                if (parents[i] >= i || parents[i] < -1) return -1;
-                key.Append(bone.Name).Append('|').Append(parents[i]).Append('|');
-                foreach (float number in t) key.Append(number.ToString("R", CultureInfo.InvariantCulture)).Append(',');
-            }
             int skin;
-            if (!skinIds.TryGetValue(key.ToString(), out skin)) {
+            if (!skinIds.TryGetValue(rig.Key, out skin)) {
                 int first = nodes.Count;
-                for (int i = 0; i < bones.Count; i++) {
-                    int parent = parents[i];
+                for (int i = 0; i < rig.Names.Length; i++) {
+                    int parent = rig.Parents[i];
                     nodes.Add(new Dictionary<string, object> {
-                        {"name",bones[i].Name.Split(':').Last()},
-                        {"matrix", Flatten(parent < 0 ? bind[i] : bind[i] * inverse[parent])}
+                        {"name",rig.Names[i]},
+                        {"matrix", SkinData.Flatten(rig.Local(i))}
                     });
                     if (parent < 0) roots.Add(first + i);
                 }
-                for (int i = 0; i < bones.Count; i++) {
-                    var children = Enumerable.Range(0, bones.Count).Where(j => parents[j] == i).Select(j => first + j).ToArray();
+                for (int i = 0; i < rig.Names.Length; i++) {
+                    var children = Enumerable.Range(0, rig.Names.Length).Where(j => rig.Parents[j] == i).Select(j => first + j).ToArray();
                     if (children.Length > 0) nodes[first + i]["children"] = children;
                 }
-                int matrices = Access(inverse.SelectMany(Flatten).ToArray(), "MAT4", bones.Count, 5126, 4);
-                skins.Add(new { joints = Enumerable.Range(first, bones.Count).ToArray(), inverseBindMatrices = matrices });
-                skinIds[key.ToString()] = skin = skins.Count - 1;
+                int matrices = Access(rig.Inverse.SelectMany(SkinData.Flatten).ToArray(), "MAT4", rig.Names.Length, 5126, 4);
+                skins.Add(new { joints = Enumerable.Range(first, rig.Names.Length).ToArray(), inverseBindMatrices = matrices });
+                skinIds[rig.Key] = skin = skins.Count - 1;
             }
-            attrs["JOINTS_0"] = Access(joints, "VEC4", vertexCount, 5123, 2, 34962);
-            attrs["WEIGHTS_0"] = Access(weights, "VEC4", vertexCount, 5126, 4, 34962);
+            attrs["JOINTS_0"] = Access(rig.Joints, "VEC4", vertexCount, 5123, 2, 34962);
+            attrs["WEIGHTS_0"] = Access(rig.Weights, "VEC4", vertexCount, 5126, 4, 34962);
             return skin;
         }
         public void Save(List<ModelPart> parts, string path) {
