@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
+using static CK3Browser.UiText;
+
 namespace CK3Browser {
     internal sealed class ImageData {
         public int Width, Height, Compression;
@@ -28,7 +30,7 @@ namespace CK3Browser {
                 case "jpg": encoder = new JpegBitmapEncoder { QualityLevel = 95 }; break;
                 case "tiff": encoder = new TiffBitmapEncoder { Compression = TiffCompressOption.Lzw }; break;
                 case "bmp": encoder = new BmpBitmapEncoder(); break;
-                default: throw new NotSupportedException("Формат изображения: " + format);
+                default: throw new NotSupportedException(T("Формат изображения: ", "Unsupported image format: ") + format);
             }
             BitmapSource bitmap = Bitmap(opaque || format == "jpg" || format == "bmp");
             if (format == "jpg" || format == "bmp") bitmap = new FormatConvertedBitmap(bitmap, PixelFormats.Bgr24, null, 0);
@@ -36,7 +38,7 @@ namespace CK3Browser {
             using (var stream = new MemoryStream()) { encoder.Save(stream); return stream.ToArray(); }
         }
         byte[] Tga(bool opaque) {
-            if (Width > UInt16.MaxValue || Height > UInt16.MaxValue) throw new NotSupportedException("Размер изображения превышает предел TGA.");
+            if (Width > UInt16.MaxValue || Height > UInt16.MaxValue) throw new NotSupportedException(T("Размер изображения превышает предел TGA.", "The image is too large for TGA."));
             var result = new byte[18 + RGBA.Length];
             result[2] = 2; // Uncompressed true color.
             result[12] = (byte)Width; result[13] = (byte)(Width >> 8);
@@ -97,10 +99,10 @@ namespace CK3Browser {
             var data = File.ReadAllBytes(path);
             if (data.Length < 128 || BitConverter.ToUInt32(data, 0) != 0x20534444 ||
                 BitConverter.ToInt32(data, 4) != 124 || BitConverter.ToInt32(data, 76) != 32)
-                throw new InvalidDataException("Повреждён заголовок DDS.");
+                throw new InvalidDataException(T("Повреждён заголовок DDS.", "Invalid DDS header."));
             int width = BitConverter.ToInt32(data, 16), height = BitConverter.ToInt32(data, 12);
             if (width <= 0 || height <= 0 || (long)width * height > 67108864)
-                throw new InvalidDataException("Неподдерживаемый размер DDS.");
+                throw new InvalidDataException(T("Неподдерживаемый размер DDS.", "Unsupported DDS dimensions."));
             string four = System.Text.Encoding.ASCII.GetString(data, 84, 4);
             int offset = 128, format = 0;
             if (four == "DXT1") format = 1;
@@ -112,7 +114,7 @@ namespace CK3Browser {
             var masks = new uint[4];
             for (int i = 0; i < masks.Length; i++) masks[i] = BitConverter.ToUInt32(data, 92 + 4*i);
             if (four == "DX10") {
-                if (data.Length < 148) throw new InvalidDataException("Повреждён заголовок DDS DX10.");
+                if (data.Length < 148) throw new InvalidDataException(T("Повреждён заголовок DDS DX10.", "Invalid DDS DX10 header."));
                 offset = 148;
                 int dxgi = BitConverter.ToInt32(data, 128);
                 if (dxgi >= 71 && dxgi <= 84) format = (dxgi - 71) / 3 + 1;
@@ -127,7 +129,7 @@ namespace CK3Browser {
             var pixels = new byte[width * height * 4];
             if (format != 0) {
                 long length = ((width + 3L) / 4) * ((height + 3L) / 4) * (format == 1 || format == 4 ? 8 : 16);
-                if (offset + length > data.Length) throw new InvalidDataException("Обрезаны блоки DDS.");
+                if (offset + length > data.Length) throw new InvalidDataException(T("Обрезаны блоки DDS.", "Truncated DDS blocks."));
                 var pinned = GCHandle.Alloc(data, GCHandleType.Pinned);
                 try { Decoder.Value(format, IntPtr.Add(pinned.AddrOfPinnedObject(), offset), pixels, width, height); }
                 finally { pinned.Free(); }
@@ -136,7 +138,7 @@ namespace CK3Browser {
                 if (bits != 8 && bits != 16 && bits != 24 && bits != 32) throw new NotSupportedException("DDS RGB " + bits);
                 int packed = width * (bits / 8);
                 int pitch = (BitConverter.ToInt32(data, 8) & 8) != 0 ? BitConverter.ToInt32(data, 20) : packed;
-                if (pitch < packed || offset + (long)pitch * height > data.Length) throw new InvalidDataException("Обрезаны строки DDS.");
+                if (pitch < packed || offset + (long)pitch * height > data.Length) throw new InvalidDataException(T("Обрезаны строки DDS.", "Truncated DDS rows."));
                 if (masks[0] != 0 && masks[1] == 0 && masks[2] == 0) masks[1] = masks[2] = masks[0];
                 var shifts = new int[4];
                 for (int i = 0; i < 4; i++) {

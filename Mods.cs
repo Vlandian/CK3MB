@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Web.Script.Serialization;
+
+using static CK3Browser.UiText;
 
 namespace CK3Browser {
     internal sealed class LibraryMod {
@@ -15,7 +18,7 @@ namespace CK3Browser {
             List<AssetEntry> launcher = null;
             if (File.Exists(fullPath)) {
                 if (!String.Equals(Path.GetExtension(fullPath), ".mod", StringComparison.OrdinalIgnoreCase))
-                    throw new IOException("Выберите папку мода или файл .mod.");
+                    throw new IOException(T("Выберите папку мода или файл .mod.", "Choose a mod folder or a .mod file."));
                 launcher = Descriptor(fullPath);
                 string path = AssetEntry.Field(launcher, "path");
                 if (!String.IsNullOrWhiteSpace(path)) {
@@ -26,7 +29,7 @@ namespace CK3Browser {
                     fullPath = Path.GetDirectoryName(fullPath);
                 } else {
                     if (AssetEntry.Field(launcher, "archive") != null)
-                        throw new IOException("Этот мод хранится в архиве. Распакуйте его и добавьте папку с descriptor.mod или gfx.");
+                        throw new IOException(T("Этот мод хранится в архиве. Распакуйте его и добавьте папку с descriptor.mod или gfx.", "This mod is archived. Extract it and add the folder containing descriptor.mod or gfx."));
                     string workshop = Workshop(game);
                     long id;
                     fullPath = Int64.TryParse(AssetEntry.Field(launcher, "remote_file_id"), out id) && id > 0 && workshop != null
@@ -34,12 +37,12 @@ namespace CK3Browser {
                 }
             }
             if (fullPath == null || !Directory.Exists(fullPath))
-                throw new DirectoryNotFoundException("Папка мода не найдена: " + selection);
+                throw new DirectoryNotFoundException(T("Папка мода не найдена: ", "Mod folder not found: ") + selection);
             fullPath = Path.GetFullPath(fullPath).TrimEnd(Path.DirectorySeparatorChar);
             string file = Path.Combine(fullPath, "descriptor.mod");
             var descriptor = File.Exists(file) ? Descriptor(file) : launcher;
             if (!Directory.Exists(Path.Combine(fullPath, "gfx")) && descriptor == null)
-                throw new IOException("Выберите папку одного мода с descriptor.mod или gfx.");
+                throw new IOException(T("Выберите папку одного мода с descriptor.mod или gfx.", "Choose a single mod folder with descriptor.mod or gfx."));
             string name = descriptor == null ? null : AssetEntry.Field(descriptor, "name");
             var dependencies = descriptor?.LastOrDefault(e => e.Name == "dependencies")?.Entries;
             return new LibraryMod {
@@ -61,8 +64,17 @@ namespace CK3Browser {
         }
     }
 
-    internal sealed class SavedMod {
-        public string Name { get; set; }
+    internal sealed class SavedMod : INotifyPropertyChanged {
+        string name;
+        public string Name {
+            get { return name; }
+            set {
+                if (name == value) return;
+                name = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Name)));
+            }
+        }
+        public event PropertyChangedEventHandler PropertyChanged;
         public string Root { get; set; }
         public override string ToString() { return Name; }
     }
@@ -71,7 +83,7 @@ namespace CK3Browser {
         public static List<SavedMod> Read(string file) {
             var rows = new JavaScriptSerializer().Deserialize<List<SavedMod>>(File.ReadAllText(file));
             if (rows == null || rows.Any(m => m == null || String.IsNullOrWhiteSpace(m.Root) || !Path.IsPathRooted(m.Root)))
-                throw new InvalidDataException("Ожидается сохранённый список модов CK3 Model Browser.");
+                throw new InvalidDataException(T("Ожидается сохранённый список модов CK3 Model Browser.", "Choose a mod list saved by CK3 Model Browser."));
             return rows.GroupBy(m => Path.GetFullPath(m.Root).TrimEnd(Path.DirectorySeparatorChar), StringComparer.OrdinalIgnoreCase)
                 .Select(group => new SavedMod { Root = group.Key, Name = String.IsNullOrWhiteSpace(group.First().Name)
                     ? Path.GetFileName(group.Key) : group.First().Name }).ToList();

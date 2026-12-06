@@ -6,6 +6,8 @@ using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
 
+using static CK3Browser.UiText;
+
 namespace CK3Browser {
     internal sealed class PdxBlock {
         public string Name;
@@ -19,7 +21,7 @@ namespace CK3Browser {
         public static PdxBlock Read(string path) {
             using (var reader = new BinaryReader(File.OpenRead(path), Encoding.GetEncoding(28591))) {
                 if (Encoding.ASCII.GetString(reader.ReadBytes(4)) != "@@b@")
-                    throw new InvalidDataException("Неизвестный формат .mesh");
+                    throw new InvalidDataException(T("Неизвестный формат .mesh", "Unknown .mesh format."));
                 var root = new PdxBlock { Name = "File" };
                 var parents = new List<PdxBlock> { root };
                 while (reader.BaseStream.Position < reader.BaseStream.Length) {
@@ -28,7 +30,7 @@ namespace CK3Browser {
                         int depth = 1;
                         byte next = reader.ReadByte();
                         while (next == '[') { depth++; next = reader.ReadByte(); }
-                        if (depth > parents.Count) throw new InvalidDataException("Повреждена иерархия .mesh");
+                        if (depth > parents.Count) throw new InvalidDataException(T("Повреждена иерархия .mesh", "Invalid .mesh hierarchy."));
                         var name = new StringBuilder();
                         while (next != 0) { name.Append((char)next); next = reader.ReadByte(); }
                         var item = new PdxBlock { Name = name.ToString() };
@@ -40,7 +42,7 @@ namespace CK3Browser {
                         char kind = (char)reader.ReadByte();
                         int count = reader.ReadInt32();
                         long remaining = reader.BaseStream.Length - reader.BaseStream.Position;
-                        if (count < 0 || count * 4L > remaining) throw new InvalidDataException("Некорректный размер поля " + key);
+                        if (count < 0 || count * 4L > remaining) throw new InvalidDataException(T("Некорректный размер поля ", "Invalid size for field ") + key);
                         object value;
                         if (kind == 'i') {
                             var data = new int[count];
@@ -52,14 +54,14 @@ namespace CK3Browser {
                             value = data;
                         } else if (kind == 's' && count == 1) {
                             int size = reader.ReadInt32();
-                            if (size < 0 || size > remaining - 4) throw new InvalidDataException("Повреждена строка " + key);
+                            if (size < 0 || size > remaining - 4) throw new InvalidDataException(T("Повреждена строка ", "Invalid string in field ") + key);
                             value = Encoding.GetEncoding(28591).GetString(reader.ReadBytes(size)).TrimEnd('\0');
                         } else {
-                            throw new InvalidDataException("Неизвестный тип поля " + key);
+                            throw new InvalidDataException(T("Неизвестный тип поля ", "Unknown field type for ") + key);
                         }
                         parents.Last().Values[key] = value;
                     } else {
-                        throw new InvalidDataException("Неизвестный блок .mesh");
+                        throw new InvalidDataException(T("Неизвестный блок .mesh", "Unknown .mesh block."));
                     }
                 }
                 return root;
@@ -88,7 +90,7 @@ namespace CK3Browser {
                 Root = Path.GetFullPath(selected).TrimEnd(Path.DirectorySeparatorChar);
                 if (Directory.Exists(Path.Combine(Root, "game", "gfx"))) Root = Path.Combine(Root, "game");
                 if (!Directory.Exists(Path.Combine(Root, "gfx")) && !Directory.Exists(Path.Combine(Root, "dlc")))
-                    throw new IOException("Выберите папку CK3 или её подпапку game.");
+                    throw new IOException(T("Выберите папку CK3 или её подпапку game.", "Select the CK3 folder or its game subfolder."));
                 starts.Add(Path.Combine(Root, "gfx"));
                 starts.Add(Path.Combine(Root, "dlc"));
             }
@@ -360,7 +362,8 @@ namespace CK3Browser {
     internal sealed class MaterialInfo {
         public string Shader, Diffuse, Normal, Properties;
         public string[] Missing;
-        public string[] References, Sources, Automatic;
+        public string[] References, Automatic;
+        public TextureSource[] Sources;
         public bool Alpha { get { return Regex.IsMatch(Shader, "alpha|^portrait_hair$|^tree$", RegexOptions.IgnoreCase); } }
         public IEnumerable<string> Textures() { return new[] { Diffuse, Normal, Properties }.Where(p => p != null); }
         public string GetMap(int index) { return index == 0 ? Diffuse : index == 1 ? Normal : Properties; }
@@ -390,7 +393,7 @@ namespace CK3Browser {
             var settings = catalog.ForMesh(path);
             var root = PdxBlock.Read(path);
             var objects = root.Child("object");
-            if (objects == null) throw new InvalidDataException("В файле нет геометрии.");
+            if (objects == null) throw new InvalidDataException(T("В файле нет геометрии.", "The file contains no geometry."));
             foreach (var shape in objects.Blocks) {
                 var lod = shape.Get<int[]>("lod");
                 var match = Regex.Match(shape.Name, @"lod_?(\d+)", RegexOptions.IgnoreCase);
@@ -404,7 +407,7 @@ namespace CK3Browser {
                     if (positions == null || triangles == null || triangles.Length == 0) continue;
                     if (positions.Length % 3 != 0 || triangles.Length % 3 != 0 ||
                         triangles.Any(v => v < 0 || v >= positions.Length / 3) || positions.Any(f => Single.IsNaN(f) || Single.IsInfinity(f)))
-                        throw new InvalidDataException("Повреждена геометрия " + shape.Name);
+                        throw new InvalidDataException(T("Повреждена геометрия ", "Invalid geometry in ") + shape.Name);
                     var normals = item.Get<float[]>("n");
                     if (normals?.Length != positions.Length) normals = null;
                     // Clausewitz and glTF are both Y-up. Negating Z changes handedness.
@@ -425,7 +428,7 @@ namespace CK3Browser {
                     });
                 }
             }
-            if (model.Parts.Count == 0) throw new InvalidDataException("В файле нет треугольников.");
+            if (model.Parts.Count == 0) throw new InvalidDataException(T("В файле нет треугольников.", "The file contains no triangles."));
             return model;
         }
     }

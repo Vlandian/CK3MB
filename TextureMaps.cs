@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
+using static CK3Browser.UiText;
 
 namespace CK3Browser {
     internal sealed class TextureOverrides {
@@ -45,7 +46,19 @@ namespace CK3Browser {
         }
     }
 
+    internal enum TextureSource { None, ParentAsset, Asset, Mesh, ModelName, TextureSet }
+
     internal static class TextureMaps {
+        public static string Describe(TextureSource source) {
+            switch (source) {
+                case TextureSource.ParentAsset: return T("Материал родительской модели", "Parent model material");
+                case TextureSource.Asset: return T("Из .asset", "From .asset");
+                case TextureSource.Mesh: return T("Из .mesh", "From .mesh");
+                case TextureSource.ModelName: return T("Подобран комплект по имени модели", "Matched the model's texture set");
+                case TextureSource.TextureSet: return T("Подобрано по имени набора", "Matched by texture set name");
+                default: return "";
+            }
+        }
         static readonly string[] Fields = {"texture_diffuse", "texture_normal", "texture_specular"};
         static readonly string[] BinaryFields = {"diff", "n", "spec"};
         static readonly string[][] Suffixes = {
@@ -78,7 +91,7 @@ namespace CK3Browser {
                 AssetDefinition asset, List<AssetEntry> section) {
             var material = new MaterialInfo {
                 Shader = asset?.Value(section, "shader") ?? binary?.Get<string>("shader") ?? "standard",
-                References = new string[3], Sources = new string[3], Automatic = new string[3]
+                References = new string[3], Sources = new TextureSource[3], Automatic = new string[3]
             };
             var preferred = Fields.Select(f => asset?.Value(section, f)).ToArray();
             var embedded = BinaryFields.Select(f => binary?.Get<string>(f)).ToArray();
@@ -87,10 +100,10 @@ namespace CK3Browser {
                 material.References[i] = Reference(preferred[i]) ?? Reference(embedded[i]);
                 maps[i] = FindExact(catalog, mesh, preferred[i], asset?.Path);
                 if (maps[i] != null) {
-                    material.Sources[i] = asset.Inherits ? "Материал родительской модели" : "Из .asset";
+                    material.Sources[i] = asset.Inherits ? TextureSource.ParentAsset : TextureSource.Asset;
                 } else {
                     maps[i] = FindExact(catalog, mesh, embedded[i], null);
-                    if (maps[i] != null) material.Sources[i] = "Из .mesh";
+                    if (maps[i] != null) material.Sources[i] = TextureSource.Mesh;
                 }
             }
             if (!String.Equals(material.Shader, "Collision", StringComparison.OrdinalIgnoreCase)) {
@@ -105,7 +118,7 @@ namespace CK3Browser {
                                 String.Equals(Path.GetDirectoryName(color), Path.GetDirectoryName(normal), StringComparison.OrdinalIgnoreCase) &&
                                 String.Equals(Path.GetDirectoryName(color), Path.GetDirectoryName(properties), StringComparison.OrdinalIgnoreCase)) {
                             maps = new[] {color, normal, properties};
-                            for (int i = 0; i < maps.Length; i++) material.Sources[i] = "Подобран комплект по имени модели";
+                            for (int i = 0; i < maps.Length; i++) material.Sources[i] = TextureSource.ModelName;
                         }
                     }
                 }
@@ -133,7 +146,7 @@ namespace CK3Browser {
                         string name = BlendSuffix.Replace(Path.GetFileNameWithoutExtension(mesh), "");
                         maps[i] = TrySet(catalog, mesh, asset?.Path, name, i, false, true);
                     }
-                    if (maps[i] != null) material.Sources[i] = "Подобрано по имени набора";
+                    if (maps[i] != null) material.Sources[i] = TextureSource.TextureSet;
                 }
             }
             for (int i = 0; i < maps.Length; i++) {

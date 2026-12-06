@@ -24,19 +24,24 @@ CK3MB is an open-source Windows x64 tool for CK3 modders and 3D artists. Browse 
 - **Inspect a model in 3D.** Orbit, pan, zoom, switch between preset views, and select a level of detail (LOD). The most detailed LOD opens by default.
 - **Find and inspect textures.** CK3MB reads `.asset` material settings and follows references into shared folders. It can use a parent model’s textures for blend shapes. The materials panel shows where each texture came from and lets you preview a map or replace it. Your replacements carry over to exports.
 - **Manage a mod library.** Add mods from Steam Workshop, a local folder, or a `.mod` descriptor, then switch between them and the base game. The list is saved between sessions and can be exported or imported as `CK3-mods.json`.
+- **Set up your workspace.** Choose an English or Russian interface and set a default folder for model and texture exports.
 
 ## Quick start
 
 1. Download the Windows x64 ZIP from [Releases](https://github.com/Vlandian/CK3MB/releases) or build it locally. Extract the entire ZIP to one folder.
-2. Run the executable. If Steam detection does not find your installation, click **Папка игры** (*Game folder*) and select the **Crusader Kings III** folder or its `game` subfolder.
+2. Run `CK3MB.exe`. If Steam detection does not find your installation, click **Game folder** and select the **Crusader Kings III** folder or its `game` subfolder.
 3. Select a category or search for a model. Drag with the **left mouse button** to orbit, drag with the **right mouse button** to pan, and use the **mouse wheel** to zoom.
-4. Choose an LOD and an output format, then click **Экспорт…** (*Export*) and select a destination.
+4. Choose an LOD and an output format, then click **Export**. If you have set a default export folder, CK3MB saves the files there. Otherwise, it asks you to choose a folder.
 
-The current interface is in Russian. Original game and mod folder names appear as they do on disk.
+### Settings
+
+Open **Settings…** to switch between English and Russian. The interface updates immediately after you save. Original game and mod folder names appear as they do on disk.
+
+Set a **Default export folder** to skip the folder picker for model and texture-set exports. Each export goes in its own subfolder. Use **▾** next to **Export** to choose a different destination for one export. When converting a single DDS file, the save dialog starts in the default folder and lets you choose the format and filename. Both settings are saved between sessions.
 
 ### Working with mods
 
-Open **Моды…** (*Mods*) and use **Установленные…** (*Installed*) to pick a detected mod. You can also add a mod folder or a `.mod` file directly. Click **Сохранить** (*Save*), then choose the mod or **Базовая CK3** (*Base CK3*) from the source selector at the top.
+Open **Mods…** and use **Installed…** to pick a detected mod. You can also add a mod folder or a `.mod` file directly. Click **Save**, then choose the mod or **Base CK3** from the source selector at the top.
 
 For mod models, texture lookup can use the selected mod, added mods listed as its dependencies, and the base game. Extract archived mods before adding them. The saved JSON list stores local paths, so those folders must be available when you reopen it.
 
@@ -51,9 +56,9 @@ For mod models, texture lookup can use the selected mod, added mods listed as it
 | **PNG, TIFF, TGA** | The selected model’s available texture maps with their alpha channel. |
 | **JPEG, BMP** | RGB copies of the texture maps. JPEG is lossy and works best for color previews. |
 
-For models with multiple LODs, the selected LOD determines what is exported. Select **Все LOD** (*All LODs*) to include every level. The viewport uses simplified lighting, so in-game colors and shader effects may differ. Separate CK3 `.anim` files are outside the model export workflow.
+For models with multiple LODs, the selected LOD determines what is exported. Select **All LODs** to include every level. The viewport uses simplified lighting, so in-game colors and shader effects may differ. Separate CK3 `.anim` files are outside the model export workflow.
 
-Keep FBX and OBJ exports with their `textures` directories when moving or sharing them. Use **Конвертировать DDS…** (*Convert DDS*) to convert an individual DDS file to any supported image format.
+Keep FBX and OBJ exports with their `textures` directories when moving or sharing them. Use **Convert DDS…** to convert an individual DDS file to any supported image format.
 
 ## Build from source
 

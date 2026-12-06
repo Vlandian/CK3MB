@@ -7,8 +7,24 @@ using System.Numerics;
 using System.Text;
 using System.Web.Script.Serialization;
 
+using static CK3Browser.UiText;
+
 namespace CK3Browser {
     internal static class Export {
+        public static Tuple<string, string> ToFolder(Model model, int lod, string folder, string type) {
+            string baseName = Path.GetFileNameWithoutExtension(model.Path) + "_" + type;
+            string staging = Path.Combine(folder, ".ck3-export-" + Guid.NewGuid().ToString("N"));
+            try {
+                string warnings = Run(model, lod, staging, type);
+                string destination = Path.Combine(folder, baseName);
+                for (int i = 2; Directory.Exists(destination) || File.Exists(destination); i++)
+                    destination = Path.Combine(folder, baseName + "_" + i);
+                Directory.Move(staging, destination);
+                return Tuple.Create(destination, warnings);
+            } finally {
+                if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            }
+        }
         public static string Run(Model model, int lod, string destination, string type) {
             Directory.CreateDirectory(destination);
             var parts = model.AtLod(lod).ToList();
@@ -25,8 +41,8 @@ namespace CK3Browser {
             } else if (ImageFormats.Supports(type)) {
                 foreach (string p in parts.SelectMany(part => part.Material.Textures()).Distinct(StringComparer.OrdinalIgnoreCase))
                     files.Save(p, "original", type);
-                if (files.Count == 0) throw new IOException("Для выбранной модели не найдено текстур.");
-            } else throw new NotSupportedException("Формат экспорта: " + type);
+                if (files.Count == 0) throw new IOException(T("Для выбранной модели не найдено текстур.", "The selected model has no available textures."));
+            } else throw new NotSupportedException(T("Формат экспорта: ", "Unsupported export format: ") + type);
             return String.Join(Environment.NewLine, files.Warnings.Distinct());
         }
 

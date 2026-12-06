@@ -49,15 +49,16 @@
     <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="22,12">
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-          <ComboBox x:Name="Source" Width="190" Height="32" Margin="0,0,8,0" ToolTip="Игра или мод"
-                    AutomationProperties.Name="Источник моделей"/>
-          <Button x:Name="ModsButton" Content="Моды…" Margin="0,0,8,0"/>
-          <Button x:Name="GameButton" Content="Папка игры" Margin="0,0,8,0"/>
-          <Button x:Name="DdsButton" Content="Конвертировать DDS…"/>
+          <ComboBox x:Name="Source" Width="190" Height="32" Margin="0,0,8,0" DisplayMemberPath="Name"
+                    ToolTip="{DynamicResource SourceTooltip}" AutomationProperties.Name="{DynamicResource SourceTooltip}"/>
+          <Button x:Name="ModsButton" Content="{DynamicResource ModsLabel}" Margin="0,0,8,0"/>
+          <Button x:Name="GameButton" Content="{DynamicResource GameLabel}" Margin="0,0,8,0"/>
+          <Button x:Name="DdsButton" Content="{DynamicResource DdsLabel}" Margin="0,0,8,0"/>
+          <Button x:Name="SettingsButton" Content="{DynamicResource SettingsLabel}"/>
         </StackPanel>
         <StackPanel VerticalAlignment="Center">
           <TextBlock FontFamily="Georgia" FontSize="25" Text="CK3 Model Browser"/>
-          <TextBlock x:Name="GamePath" Foreground="{StaticResource Muted}" Text="Выберите папку Crusader Kings III"
+          <TextBlock x:Name="GamePath" Foreground="{StaticResource Muted}"
                      TextTrimming="CharacterEllipsis" Margin="1,5,18,0"/>
         </StackPanel>
       </DockPanel>
@@ -69,16 +70,16 @@
         <ColumnDefinition Width="*" MinWidth="320"/>
       </Grid.ColumnDefinitions>
       <DockPanel Grid.Column="0" Background="{StaticResource Surface}" Margin="0,0,0,0">
-        <TextBlock DockPanel.Dock="Top" Text="Категории" Margin="17,18,10,12" FontWeight="SemiBold"/>
+        <TextBlock DockPanel.Dock="Top" Text="{DynamicResource CategoriesLabel}" Margin="17,18,10,12" FontWeight="SemiBold"/>
         <TreeView x:Name="Categories" Background="Transparent" BorderThickness="0" Margin="6,0,5,7"
                   VirtualizingStackPanel.IsVirtualizing="True" VirtualizingStackPanel.VirtualizationMode="Recycling"/>
       </DockPanel>
       <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="{StaticResource Line}"/>
       <DockPanel Grid.Column="2" Background="{StaticResource Surface}">
         <StackPanel DockPanel.Dock="Top" Margin="11,15,11,9">
-          <TextBlock x:Name="Count" Text="Модели" FontWeight="SemiBold" Margin="3,0,0,8"/>
-          <TextBox x:Name="Search" ToolTip="Поиск по имени и пути" AutomationProperties.Name="Поиск моделей"/>
-          <TextBlock Foreground="{StaticResource Muted}" Text="Поиск по имени и пути" Margin="3,4,0,1"/>
+          <TextBlock x:Name="Count" FontWeight="SemiBold" Margin="3,0,0,8"/>
+          <TextBox x:Name="Search" ToolTip="{DynamicResource SearchLabel}" AutomationProperties.Name="{DynamicResource SearchLabel}"/>
+          <TextBlock Foreground="{StaticResource Muted}" Text="{DynamicResource SearchLabel}" Margin="3,4,0,1"/>
         </StackPanel>
         <ListBox x:Name="Models" Background="Transparent" BorderThickness="0" Margin="5,0,5,5"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingStackPanel.VirtualizationMode="Recycling">
@@ -95,13 +96,15 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <DockPanel Margin="15,13,15,9">
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-            <ComboBox x:Name="Lod" Width="86" Height="32" Margin="0,0,7,0" ToolTip="Уровень детализации"/>
-            <ComboBox x:Name="Format" Width="80" Height="32" Margin="0,0,7,0" ToolTip="Формат экспорта"/>
-            <Button x:Name="ExportButton" Background="{StaticResource Accent}" Foreground="#1C2B20" Content="Экспорт…"/>
+            <ComboBox x:Name="Lod" Width="86" Height="32" Margin="0,0,7,0" ToolTip="{DynamicResource LodLabel}"/>
+            <ComboBox x:Name="Format" Width="80" Height="32" Margin="0,0,7,0" ToolTip="{DynamicResource FormatLabel}"/>
+            <Button x:Name="ExportButton" Background="{StaticResource Accent}" Foreground="#1C2B20"/>
+            <Button x:Name="ExportToButton" Content="▾" Margin="4,0,0,0" ToolTip="{DynamicResource ExportToLabel}"
+                    AutomationProperties.Name="{DynamicResource ExportToLabel}"/>
           </StackPanel>
           <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
-            <TextBlock x:Name="ModelTitle" Text="3D-просмотр" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-            <TextBlock x:Name="ModelStats" Foreground="{StaticResource Muted}" Text="Выберите модель в каталоге" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="ModelTitle" FontSize="17" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="ModelStats" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
           </StackPanel>
         </DockPanel>
         <Border Grid.Row="1" Margin="15,0,15,0" BorderThickness="1" BorderBrush="{StaticResource Line}" ClipToBounds="True">
@@ -112,19 +115,19 @@
               </RadialGradientBrush>
             </Grid.Background>
             <Viewport3D x:Name="Viewport" ClipToBounds="True"/>
-            <TextBlock x:Name="StageText" Text="Выберите модель" Foreground="{StaticResource Muted}"
+            <TextBlock x:Name="StageText" Foreground="{StaticResource Muted}"
                        HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="17" IsHitTestVisible="False"/>
             <StackPanel x:Name="Views" Orientation="Horizontal" VerticalAlignment="Top" HorizontalAlignment="Left" Margin="10">
-              <Button x:Name="Fit" Content="Сброс" Margin="0,0,5,0"/>
-              <Button x:Name="Front" Content="Спереди" Margin="0,0,5,0"/>
-              <Button x:Name="Side" Content="Сбоку" Margin="0,0,5,0"/>
-              <Button x:Name="Top" Content="Сверху"/>
+              <Button x:Name="Fit" Content="{DynamicResource ResetLabel}" Margin="0,0,5,0"/>
+              <Button x:Name="Front" Content="{DynamicResource FrontLabel}" Margin="0,0,5,0"/>
+              <Button x:Name="Side" Content="{DynamicResource SideLabel}" Margin="0,0,5,0"/>
+              <Button x:Name="Top" Content="{DynamicResource TopLabel}"/>
             </StackPanel>
-            <TextBlock Text="ЛКМ — вращение    ПКМ — сдвиг    Колесо — масштаб"
+            <TextBlock Text="{DynamicResource ViewportHelp}"
                        Foreground="{StaticResource Muted}" Margin="10" VerticalAlignment="Bottom" IsHitTestVisible="False"/>
           </Grid>
         </Border>
-        <Expander Grid.Row="2" x:Name="MaterialPanel" Header="Материалы" Foreground="{StaticResource Ink}" Margin="15,10,15,10">
+        <Expander Grid.Row="2" x:Name="MaterialPanel" Foreground="{StaticResource Ink}" Margin="15,10,15,10">
           <ScrollViewer MaxHeight="148" VerticalScrollBarVisibility="Auto">
             <StackPanel x:Name="MaterialList" Margin="14,4,0,0"/>
           </ScrollViewer>

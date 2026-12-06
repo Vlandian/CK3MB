@@ -14,6 +14,8 @@ using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 using Forms = System.Windows.Forms;
 
+using static CK3Browser.UiText;
+
 namespace CK3Browser {
     internal sealed class CatalogRow {
         public readonly string Path;
@@ -30,13 +32,14 @@ namespace CK3Browser {
         static readonly string Config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CK3ModelBrowser", "game.txt");
         static readonly string ModConfig = Path.Combine(Path.GetDirectoryName(Config), "mods.json");
         readonly TextureOverrides textureOverrides = new TextureOverrides(Path.Combine(Path.GetDirectoryName(Config), "textures.json"));
+        AppSettings settings;
 
         readonly Window window;
         readonly TreeView categories;
         readonly ListBox models;
         readonly TextBox search;
         readonly ComboBox lod, format, sourcePicker;
-        readonly Button gameButton, exportButton, ddsButton, modsButton;
+        readonly Button gameButton, exportButton, exportToButton, ddsButton, modsButton;
         readonly TextBlock status, count, title, path, stats, stageText;
         readonly StackPanel materialList;
         readonly Expander materialPanel;
@@ -50,7 +53,7 @@ namespace CK3Browser {
         Model model;
         Dictionary<string, BitmapSource> previewTextures;
         int scanVersion, modelVersion;
-        bool busy;
+        bool busy, previewFailed;
         Point3D center, target;
         double radius, distance, yaw, pitch;
         Point previous;
@@ -58,7 +61,10 @@ namespace CK3Browser {
 
         T Control<T>(string name) where T : class { return (T)window.FindName(name); }
 
-        public Browser() {
+        public Browser() : this(AppSettings.Load(AppSettings.FilePath)) {}
+        internal Browser(AppSettings settings) {
+            this.settings = settings;
+            Language = settings.Language;
             using (var xaml = ReleaseFiles.OpenVerified("Main.xaml", ReleaseHashes.Interface)) window = (Window)XamlReader.Load(xaml);
             using (var icon = File.OpenRead(ReleaseFiles.PathFor("AppIcon.ico")))
                 window.Icon = BitmapFrame.Create(icon, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
@@ -66,6 +72,7 @@ namespace CK3Browser {
             lod = Control<ComboBox>("Lod"); format = Control<ComboBox>("Format");
             sourcePicker = Control<ComboBox>("Source"); modsButton = Control<Button>("ModsButton");
             gameButton = Control<Button>("GameButton"); exportButton = Control<Button>("ExportButton"); ddsButton = Control<Button>("DdsButton");
+            exportToButton = Control<Button>("ExportToButton");
             status = Control<TextBlock>("Status"); count = Control<TextBlock>("Count"); title = Control<TextBlock>("ModelTitle");
             path = Control<TextBlock>("GamePath"); stats = Control<TextBlock>("ModelStats"); stageText = Control<TextBlock>("StageText");
             materialList = Control<StackPanel>("MaterialList"); materialPanel = Control<Expander>("MaterialPanel");
@@ -84,6 +91,8 @@ namespace CK3Browser {
             sourcePicker.SelectionChanged += (s, e) => ShowSource();
             ddsButton.Click += async (s, e) => await ConvertDds();
             exportButton.Click += async (s, e) => await ExportSelected();
+            exportToButton.Click += async (s, e) => await ExportSelected(chooseFolder: true);
+            Control<Button>("SettingsButton").Click += (s,e) => EditSettings();
             categories.SelectedItemChanged += (s, e) => Filter();
             search.TextChanged += (s, e) => Filter();
             models.SelectionChanged += async (s, e) => await ShowModel(models.SelectedItem as CatalogRow);
@@ -123,11 +132,58 @@ namespace CK3Browser {
                 try { if (File.Exists(ModConfig)) mods = ModList.Read(ModConfig); }
                 catch (Exception ex) { error = ex.Message; }
                 await OpenGame(FindGame());
-                if (error != null) status.Text = "Не удалось открыть список модов · " + error;
+                if (error != null) status.Text = T("Не удалось открыть список модов · ", "Could not open the mod list · ") + error;
             };
-            Buttons();
+            ApplyLanguage();
         }
         public void Run() { new Application().Run(window); }
+        void EditSettings() {
+            var dialog = new SettingsWindow(window, settings);
+            if (!dialog.Show()) return;
+            try {
+                dialog.Result.Save(AppSettings.FilePath);
+                settings = dialog.Result;
+                ApplyLanguage();
+            } catch (Exception error) { Report(error, true); }
+        }
+        void ApplyLanguage() {
+            Language = settings.Language;
+            var labels = window.Resources;
+            labels["SourceTooltip"] = T("Игра или мод", "Game or mod");
+            labels["ModsLabel"] = T("Моды…", "Mods…");
+            labels["GameLabel"] = T("Папка игры", "Game folder");
+            labels["DdsLabel"] = T("Конвертировать DDS…", "Convert DDS…");
+            labels["SettingsLabel"] = T("Настройки…", "Settings…");
+            labels["CategoriesLabel"] = T("Категории", "Categories");
+            labels["SearchLabel"] = T("Поиск по имени и пути", "Search by name or path");
+            labels["LodLabel"] = T("Уровень детализации", "Level of detail");
+            labels["FormatLabel"] = T("Формат экспорта", "Export format");
+            labels["ExportToLabel"] = T("Экспорт в другую папку…", "Export to another folder…");
+            labels["ResetLabel"] = T("Сброс", "Reset");
+            labels["FrontLabel"] = T("Спереди", "Front");
+            labels["SideLabel"] = T("Сбоку", "Side");
+            labels["TopLabel"] = T("Сверху", "Top");
+            labels["ViewportHelp"] = T("ЛКМ — вращение    ПКМ — сдвиг    Колесо — масштаб",
+                "Left drag to orbit    Right drag to pan    Scroll to zoom");
+            if (sourcePicker.Items.Count > 0 && sourcePicker.Items[0] is SavedMod baseSource)
+                baseSource.Name = T("Базовая CK3", "Base CK3");
+            if (categories.Items.Count > 0 && categories.Items[0] is TreeViewItem all)
+                all.Header = T("Все модели", "All models");
+            foreach (var item in lod.Items.OfType<ComboBoxItem>())
+                if (item.Tag is int value && value < 0) item.Content = T("Все LOD", "All LODs");
+            RefreshSourceStatus();
+            count.Text = T("Модели · ", "Models · ") + models.Items.Count.ToString("N0");
+            if (model != null) Draw(false);
+            else {
+                stageText.Text = PreviewMessage(models.SelectedItem != null);
+                materialPanel.Header = T("Материалы", "Materials");
+                if (models.SelectedItem == null) {
+                    title.Text = T("3D-просмотр", "3D preview");
+                    stats.Text = T("Выберите модель в каталоге", "Select a model in the catalog");
+                }
+            }
+            Buttons();
+        }
         static string FindGame() {
             try {
                 if (File.Exists(Config)) {
@@ -156,7 +212,7 @@ namespace CK3Browser {
                 .FirstOrDefault(dir => Directory.Exists(Path.Combine(dir, "gfx")));
         }
         async void PickGame() {
-            using (var folder = new Forms.FolderBrowserDialog { Description = "Папка Crusader Kings III или game", ShowNewFolderButton = false }) {
+            using (var folder = new Forms.FolderBrowserDialog { Description = T("Папка Crusader Kings III или game", "Crusader Kings III folder or its game subfolder"), ShowNewFolderButton = false }) {
                 if (catalog != null) folder.SelectedPath = catalog.Root;
                 if (folder.ShowDialog() == Forms.DialogResult.OK) await OpenGame(folder.SelectedPath);
             }
@@ -174,7 +230,7 @@ namespace CK3Browser {
             int version = ++scanVersion;
             string preferred = selectedMod ?? (sourcePicker.SelectedItem as SavedMod)?.Root;
             var saved = mods.ToArray();
-            status.Text = "Сканирование игры и модов…";
+            status.Text = T("Сканирование игры и модов…", "Scanning the game and mods…");
             modsButton.IsEnabled = false;
             gameButton.IsEnabled = false;
             try {
@@ -191,7 +247,7 @@ namespace CK3Browser {
                 });
                 if (version != scanVersion) return;
                 catalog = found;
-                sourcePicker.ItemsSource = new[] { new SavedMod { Name = "Базовая CK3" } }.Concat(saved).ToList();
+                sourcePicker.ItemsSource = new[] { new SavedMod { Name = T("Базовая CK3", "Base CK3") } }.Concat(saved).ToList();
                 sourcePicker.SelectedItem = ((List<SavedMod>)sourcePicker.ItemsSource).FirstOrDefault(m =>
                     String.Equals(m.Root, preferred, StringComparison.OrdinalIgnoreCase));
                 if (sourcePicker.SelectedIndex < 0) sourcePicker.SelectedIndex = 0;
@@ -215,16 +271,22 @@ namespace CK3Browser {
             bool unavailable = source.Root != null && mod == null;
             entries = unavailable ? new List<CatalogRow>() :
                 catalog.VisibleFiles(mod).Select(f => new CatalogRow(f, catalog.Relative(f))).ToList();
-            path.Text = source.Root ?? catalog.Root ?? "Выберите папку Crusader Kings III";
-            path.ToolTip = path.Text;
             BuildCategories();
-            status.Text = unavailable ? "Папка мода недоступна"
-                : entries.Count == 0 ? "В выбранном источнике нет файлов .mesh"
-                : source.Name + " · " + entries.Count.ToString("N0") + " файлов .mesh";
+            RefreshSourceStatus();
+        }
+        void RefreshSourceStatus() {
+            var source = sourcePicker.SelectedItem as SavedMod;
+            path.Text = source?.Root ?? catalog?.Root ?? T("Выберите папку Crusader Kings III", "Choose the Crusader Kings III folder");
+            path.ToolTip = path.Text;
+            if (source == null || catalog == null) return;
+            bool unavailable = source.Root != null && !catalog.Mods.Any(m => String.Equals(m.Root, source.Root, StringComparison.OrdinalIgnoreCase));
+            status.Text = unavailable ? T("Папка мода недоступна", "Mod folder is unavailable")
+                : entries.Count == 0 ? T("В выбранном источнике нет файлов .mesh", "No .mesh files in the selected source")
+                : source.Name + " · " + entries.Count.ToString("N0") + T(" файлов .mesh", " .mesh files");
         }
         void BuildCategories() {
             categories.Items.Clear();
-            var all = new TreeViewItem { Header = "Все модели", Tag = "" };
+            var all = new TreeViewItem { Header = T("Все модели", "All models"), Tag = "" };
             categories.Items.Add(all);
             var branches = new Dictionary<string, TreeViewItem>(StringComparer.OrdinalIgnoreCase);
             foreach (var row in entries) {
@@ -251,17 +313,18 @@ namespace CK3Browser {
             var results = entries.Where(e => e.Relative.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
                 e.Relative.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
             models.ItemsSource = results;
-            count.Text = "Модели · " + results.Count.ToString("N0");
+            count.Text = T("Модели · ", "Models · ") + results.Count.ToString("N0");
         }
 
         async Task ShowModel(CatalogRow row) {
             int version = ++modelVersion;
+            previewFailed = false;
             model = null; body.Content = null; lod.ItemsSource = null; materialList.Children.Clear();
-            materialPanel.Header = "Материалы";
-            title.Text = row?.Name ?? "3D-просмотр"; title.ToolTip = row?.Relative;
-            stats.Text = row?.Folder ?? "Выберите модель в каталоге";
+            materialPanel.Header = T("Материалы", "Materials");
+            title.Text = row?.Name ?? T("3D-просмотр", "3D preview"); title.ToolTip = row?.Relative;
+            stats.Text = row?.Folder ?? T("Выберите модель в каталоге", "Select a model in the catalog");
             stageText.Visibility = Visibility.Visible;
-            stageText.Text = row == null ? "Выберите модель" : "Загрузка геометрии и текстур…";
+            stageText.Text = PreviewMessage(row != null);
             Buttons();
             if (row == null) return;
             var source = catalog;
@@ -285,14 +348,20 @@ namespace CK3Browser {
                 model = result.Item1; previewTextures = result.Item2;
                 var levels = model.Parts.Where(p => p.Lod >= 0).Select(p => p.Lod).Distinct().OrderBy(n => n).ToList();
                 levels.Add(-1);
-                lod.ItemsSource = levels.Select(n => new ComboBoxItem { Tag = n, Content = n < 0 ? "Все LOD" : "LOD " + n }).ToList();
+                lod.ItemsSource = levels.Select(n => new ComboBoxItem { Tag = n, Content = n < 0 ? T("Все LOD", "All LODs") : "LOD " + n }).ToList();
                 lod.SelectedIndex = 0;
                 Buttons();
             } catch (Exception error) {
                 if (version != modelVersion) return;
-                stageText.Text = "Не удалось открыть модель";
+                previewFailed = true;
+                stageText.Text = PreviewMessage(true);
                 Report(error);
             }
+        }
+        string PreviewMessage(bool selected) {
+            if (!selected) return T("Выберите модель", "Select a model");
+            return previewFailed ? T("Не удалось открыть модель", "Could not open the model")
+                : T("Загрузка геометрии и текстур…", "Loading geometry and textures…");
         }
         int Level { get { return (lod.SelectedItem as ComboBoxItem)?.Tag is int n ? n : -1; } }
 
@@ -327,19 +396,19 @@ namespace CK3Browser {
                 var line = new StackPanel { Margin = new Thickness(0, 1, 0, 8) };
                 line.Children.Add(new TextBlock { Text = part.Name + " / " + p.Shader, Foreground = Brushes.Gainsboro });
                 var maps = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
-                AddMap(maps, "Цвет", part, 0);
-                AddMap(maps, "Нормали", part, 1);
-                AddMap(maps, "Свойства", part, 2);
+                AddMap(maps, T("Цвет", "Diffuse"), part, 0);
+                AddMap(maps, T("Нормали", "Normals"), part, 1);
+                AddMap(maps, T("Свойства", "Properties"), part, 2);
                 line.Children.Add(maps);
                 if (p.Diffuse != null && !textured && part.UV[0] != null)
-                    line.Children.Add(new TextBlock { Text = "Не удалось открыть " + Path.GetFileName(p.Diffuse), Foreground = Brushes.Goldenrod });
+                    line.Children.Add(new TextBlock { Text = T("Не удалось открыть ", "Could not open ") + Path.GetFileName(p.Diffuse), Foreground = Brushes.Goldenrod });
                 materialList.Children.Add(line);
             }
             group.Freeze(); body.Content = group;
-            materialPanel.Header = "Материалы · " + parts.Count;
+            materialPanel.Header = T("Материалы · ", "Materials · ") + parts.Count;
             stageText.Visibility = Visibility.Collapsed;
-            stats.Text = parts.Sum(p => p.Triangles.Length / 3).ToString("N0") + " треугольников   /   " +
-                parts.Count + " секций   /   " + parts.Sum(p => p.Material.Missing.Length) + " отсутствующих карт";
+            stats.Text = parts.Sum(p => p.Triangles.Length / 3).ToString("N0") + T(" треугольников   /   ", " triangles   /   ") +
+                parts.Count + T(" секций   /   ", " sections   /   ") + parts.Sum(p => p.Material.Missing.Length) + T(" отсутствующих карт", " missing maps");
             if (reset && !group.Bounds.IsEmpty) {
                 var box = group.Bounds;
                 center = new Point3D(box.X + box.SizeX/2, box.Y + box.SizeY/2, box.Z + box.SizeZ/2);
@@ -352,8 +421,8 @@ namespace CK3Browser {
             string file = material.GetMap(slot);
             bool overridden = !String.Equals(file, material.Automatic[slot], StringComparison.OrdinalIgnoreCase);
             string hint = file == null
-                ? material.References[slot] == null ? "Карта не задана" : "Не найдено: " + material.References[slot]
-                : (overridden ? "Выбрано вручную" : material.Sources[slot]) + "\n" + file;
+                ? material.References[slot] == null ? T("Карта не задана", "No map assigned") : T("Не найдено: ", "Missing: ") + material.References[slot]
+                : (overridden ? T("Выбрано вручную", "Manual override") : TextureMaps.Describe(material.Sources[slot])) + "\n" + file;
             var button = new Button {
                 Content = label + " ▾", ToolTip = hint, Margin = new Thickness(0, 0, 5, 2),
                 Foreground = file == null && material.References[slot] != null ? Brushes.Goldenrod : Brushes.Gainsboro
@@ -363,21 +432,21 @@ namespace CK3Browser {
             button.Click += (s, e) => {
                 var menu = new ContextMenu { PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
                 if (file != null) {
-                    var view = new MenuItem { Header = "Открыть " + Path.GetFileName(file) };
+                    var view = new MenuItem { Header = T("Открыть ", "Open ") + Path.GetFileName(file) };
                     view.Click += async (sender, args) => await OpenMap(file, slot != 0 || !material.Alpha);
                     menu.Items.Add(view);
                 }
-                var replace = new MenuItem { Header = "Заменить файл…", IsEnabled = !busy };
+                var replace = new MenuItem { Header = T("Заменить файл…", "Replace file…"), IsEnabled = !busy };
                 replace.Click += async (sender, args) => {
                     var picker = new OpenFileDialog {
                         Title = label + " · " + part.Name, InitialDirectory = Path.GetDirectoryName(file ?? owner.Path),
-                        Filter = "Текстуры|*.dds;*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.bmp"
+                        Filter = T("Текстуры|*.dds;*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.bmp", "Textures|*.dds;*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.bmp")
                     };
                     if (picker.ShowDialog(window) == true) await SetMap(owner, part, slot, picker.FileName);
                 };
                 menu.Items.Add(replace);
                 if (overridden) {
-                    var reset = new MenuItem { Header = "Вернуть автоподбор", IsEnabled = !busy };
+                    var reset = new MenuItem { Header = T("Вернуть автоподбор", "Restore automatic selection"), IsEnabled = !busy };
                     reset.Click += async (sender, args) => await SetMap(owner, part, slot, null);
                     menu.Items.Add(reset);
                 }
@@ -399,7 +468,7 @@ namespace CK3Browser {
                 if (model != owner) return;
                 if (slot == 0 && file != null) previewTextures[file + part.Material.Alpha] = bitmap;
                 Draw(false);
-                status.Text = replacement == null ? "Восстановлен автоподбор" : "Текстура сохранена · " + Path.GetFileName(replacement);
+                status.Text = replacement == null ? T("Восстановлен автоподбор", "Automatic texture selection restored") : T("Текстура сохранена · ", "Texture override saved · ") + Path.GetFileName(replacement);
             } catch (Exception error) { Report(error, true); }
             finally { busy = false; Buttons(); }
         }
@@ -425,49 +494,53 @@ namespace CK3Browser {
             camera.NearPlaneDistance = Math.Max(0.0000001, radius * 0.001);
             camera.FarPlaneDistance = distance + radius * 150;
         }
-        void Buttons() { exportButton.IsEnabled = model != null && !busy; ddsButton.IsEnabled = !busy; }
-        async Task ExportSelected() {
+        void Buttons() {
+            string folder = settings.AvailableExportFolder;
+            exportButton.Content = folder == null ? T("Экспорт…", "Export…") : T("Экспорт", "Export");
+            exportButton.ToolTip = folder;
+            exportButton.IsEnabled = model != null && !busy;
+            exportToButton.IsEnabled = exportButton.IsEnabled;
+            exportToButton.Visibility = folder == null ? Visibility.Collapsed : Visibility.Visible;
+            ddsButton.IsEnabled = !busy;
+        }
+        async Task ExportSelected(bool chooseFolder = false) {
             Model asset = model;
             if (asset == null || busy) return;
             string type = ImageFormats.Normalize(format.SelectedItem.ToString());
             int level = Level;
-            using (var folder = new Forms.FolderBrowserDialog { Description = "Выберите папку для экспорта " + type.ToUpperInvariant() }) {
-                if (folder.ShowDialog() != Forms.DialogResult.OK) return;
-                string baseName = Path.GetFileNameWithoutExtension(asset.Path) + "_" + type;
-                busy = true; Buttons(); status.Text = "Экспорт…";
-                try {
-                    string directory = folder.SelectedPath;
-                    var result = await Task.Run(() => {
-                        string staging = Path.Combine(directory, ".ck3-export-" + Guid.NewGuid().ToString("N"));
-                        try {
-                            string warnings = Export.Run(asset, level, staging, type);
-                            string destination = Path.Combine(directory, baseName);
-                            for (int i = 2; Directory.Exists(destination) || File.Exists(destination); i++)
-                                destination = Path.Combine(directory, baseName + "_" + i);
-                            Directory.Move(staging, destination);
-                            return Tuple.Create(destination, warnings);
-                        } finally { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
-                    });
-                    status.Text = "Готово · " + result.Item1;
-                    MessageBox.Show(window, result.Item1 + (result.Item2.Length > 0 ? "\n\n" + result.Item2 : ""),
-                        "Экспорт " + type.ToUpperInvariant(), MessageBoxButton.OK, MessageBoxImage.Information);
-                } catch (Exception error) { Report(error, true); }
-                finally { busy = false; Buttons(); }
+            string directory = settings.AvailableExportFolder;
+            if (chooseFolder || directory == null) {
+                using (var folder = new Forms.FolderBrowserDialog {
+                    Description = T("Выберите папку для экспорта ", "Choose a destination folder for ") + type.ToUpperInvariant()
+                }) {
+                    if (directory != null) folder.SelectedPath = directory;
+                    if (folder.ShowDialog() != Forms.DialogResult.OK) return;
+                    directory = folder.SelectedPath;
+                }
             }
+            busy = true; Buttons(); status.Text = T("Экспорт…", "Exporting…");
+            try {
+                var result = await Task.Run(() => Export.ToFolder(asset, level, directory, type));
+                status.Text = T("Готово · ", "Done · ") + result.Item1;
+                MessageBox.Show(window, result.Item1 + (result.Item2.Length > 0 ? "\n\n" + result.Item2 : ""),
+                    T("Экспорт ", "Export ") + type.ToUpperInvariant(), MessageBoxButton.OK, MessageBoxImage.Information);
+            } catch (Exception error) { Report(error, true); }
+            finally { busy = false; Buttons(); }
         }
         async Task ConvertDds() {
             if (busy) return;
-            var open = new OpenFileDialog { Filter = "Текстуры DDS|*.dds", Title = "Выберите DDS" };
+            var open = new OpenFileDialog { Filter = T("Текстуры DDS|*.dds", "DDS textures|*.dds"), Title = T("Выберите DDS", "Choose a DDS file") };
             if (open.ShowDialog(window) != true) return;
             var save = new SaveFileDialog { Filter = ImageFormats.SaveFilter, AddExtension = true,
-                FileName = Path.GetFileNameWithoutExtension(open.FileName), Title = "Сохранить текстуру" };
+                InitialDirectory = settings.AvailableExportFolder ?? "",
+                FileName = Path.GetFileNameWithoutExtension(open.FileName), Title = T("Сохранить текстуру", "Save texture") };
             if (save.ShowDialog(window) != true) return;
-            busy = true; Buttons(); status.Text = "Конвертация DDS…";
+            busy = true; Buttons(); status.Text = T("Конвертация DDS…", "Converting DDS…");
             try {
                 string extension = ImageFormats.Normalize(Path.GetExtension(save.FileName));
                 var image = await Task.Run(() => ImageData.Read(open.FileName).Encode(extension));
                 File.WriteAllBytes(save.FileName, image);
-                status.Text = extension.ToUpperInvariant() + " сохранён · " + save.FileName;
+                status.Text = extension.ToUpperInvariant() + T(" сохранён · ", " saved · ") + save.FileName;
             } catch (Exception error) { Report(error, true); }
             finally { busy = false; Buttons(); }
         }
@@ -481,7 +554,9 @@ namespace CK3Browser {
     internal static class Program {
         [STAThread] static int Main(string[] args) {
             try {
-                if (args.Length == 0) { new Browser().Run(); return 0; }
+                var settings = AppSettings.Load(AppSettings.FilePath);
+                Language = settings.Language;
+                if (args.Length == 0) { new Browser(settings).Run(); return 0; }
                 if (args[0] == "--dds" && args.Length == 3) {
                     File.WriteAllBytes(args[2], ImageData.Read(args[1]).Encode(Path.GetExtension(args[2]))); return 0;
                 }
@@ -494,7 +569,7 @@ namespace CK3Browser {
                 }
                 return 2;
             } catch (Exception e) {
-                if (args.Length == 0) MessageBox.Show(e.Message + "\n\nРаспакуйте все файлы CK3MB в одну папку.",
+                if (args.Length == 0) MessageBox.Show(e.Message + T("\n\nРаспакуйте все файлы CK3MB в одну папку.", "\n\nExtract all CK3MB files to the same folder."),
                     "CK3 Model Browser", MessageBoxButton.OK, MessageBoxImage.Error);
                 else File.WriteAllText(Path.Combine(Path.GetTempPath(), "ck3-browser-error.txt"), e.ToString());
                 return 1;

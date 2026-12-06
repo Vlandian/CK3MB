@@ -5,6 +5,8 @@ using System.Linq;
 using System.Numerics;
 using System.Text;
 
+using static CK3Browser.UiText;
+
 namespace CK3Browser {
     /// <summary>Writes an FBX 7.4 binary scene with external PNG textures.</summary>
     internal sealed class FbxWriter {
@@ -166,7 +168,7 @@ namespace CK3Browser {
         void Skin(ModelPart part, long model, long geometry) {
             var skin = SkinData.Read(part);
             if (skin == null) {
-                if (part.Weights != null) files.Warnings.Add(part.Name + ": некорректные данные скелета FBX.");
+                if (part.Weights != null) files.Warnings.Add(part.Name + T(": некорректные данные скелета FBX.", ": Invalid skeleton data for FBX."));
                 return;
             }
             var bones = Rig(skin);
